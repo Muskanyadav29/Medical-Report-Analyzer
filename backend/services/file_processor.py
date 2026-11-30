@@ -1,40 +1,42 @@
 import io
-import base64
 from PIL import Image
 import PyPDF2
 from fastapi import UploadFile
 import google.generativeai as genai
-from typing import Optional
-from utils.config import get_settings
+from typing import Optional, List
+from backend.utils.config import get_settings
 
 class FileProcessor:
     """Service for processing medical report files (images and PDFs)"""
     
     def __init__(self):
         settings = get_settings()
-        genai.configure(api_key=settings.google_api_key)
-        self.model = genai.GenerativeModel('gemini-2.0-flash-exp')
-    
+        if settings.google_api_key:
+            genai.configure(api_key=settings.google_api_key)
+            self.model = genai.GenerativeModel('gemini-2.0-flash-exp')
+        else:
+            self.model = None
+
     async def process_image(self, file: UploadFile) -> str:
         """
-        Process an image file and extract text content
-        
-        Args:
-            file: Uploaded image file
-            
-        Returns:
-            Extracted text content from the image
+        Process an image file and extract text content using Gemini Vision
         """
         try:
-            # Read the image file
             image_data = await file.read()
-            
-            # Convert to PIL Image for processing
-            image = Image.open(io.BytesIO(image_data))
-            
-            # Use Gemini Vision to extract text from image
-            text_content = await self._extract_text_from_image(image, image_data)
-            
+            if not image_data:
+                raise ValueError("Uploaded image file is empty.")
+
+            # Validate image with Pillow
+            try:
+                image = Image.open(io.BytesIO(image_data))
+                image.verify()
+                # Reopen since verify closes/invalidates the stream
+                image = Image.open(io.BytesIO(image_data))
+            except Exception as img_err:
+                raise ValueError(f"Invalid image format: {str(img_err)}")
+
+            # Extract text with Gemini Vision
+            text_content = await self._extract_text_from_image(image, image_data, file.content_type or "image/png")
             return text_content
             
         except Exception as e:
@@ -42,132 +44,105 @@ class FileProcessor:
     
     async def process_pdf(self, file: UploadFile) -> str:
         """
-        Process a PDF file and extract text content
-        
-        Args:
-            file: Uploaded PDF file
-            
-        Returns:
-            Extracted text content from the PDF
+        Process a PDF file and extract text content.
+        Uses digital text extraction first; falls back to embedded image OCR for scanned reports.
         """
         try:
-            # Read the PDF file
             pdf_data = await file.read()
-            
-            # Extract text from PDF
+            if not pdf_data:
+                raise ValueError("Uploaded PDF file is empty.")
+
+            # Step 1: Digital text extraction via PyPDF2
             text_content = self._extract_text_from_pdf(pdf_data)
-            
+
+            # Step 2: Fallback for scanned/image-based PDFs if text is sparse
+            if len(text_content.strip()) < 50:
+                scanned_text = await self._extract_from_scanned_pdf(pdf_data)
+                if scanned_text.strip():
+                    text_content = scanned_text
+
+            if not text_content.strip():
+                raise ValueError("Could not extract any readable medical text from this PDF.")
+
             return text_content
             
         except Exception as e:
             raise Exception(f"PDF processing failed: {str(e)}")
-    
-    async def _extract_text_from_image(self, image: Image.Image, image_data: bytes) -> str:
+
+    async def _extract_text_from_image(self, image: Image.Image, image_data: bytes, mime_type: str = "image/png") -> str:
         """
         Extract text from image using Gemini Vision
-        
-        Args:
-            image: PIL Image object
-            image_data: Raw image bytes
-            
-        Returns:
-            Extracted text content
         """
+        if not self.model:
+            return "OCR extraction preview: Google Gemini API key not configured."
+
         try:
-            # Use the original image data for Gemini
-            # Create prompt for text extraction
             prompt = """
-            Please extract all the text content from this medical report image. 
-            Focus on:
-            1. Patient information
-            2. Test results and values
-            3. Medical terminology and diagnoses
-            4. Dates and timestamps
-            5. Doctor/hospital information
+            You are a medical OCR specialist. Please extract all the text and tabular data from this medical report image.
+            Preserve:
+            1. Patient details (Age, Gender, ID - redact direct names if possible)
+            2. Laboratory test names, measured values, units, reference ranges, and flags (High/Low/Abnormal)
+            3. Diagnostic impressions, conclusions, and physician remarks
+            4. Dates, specimen types, and lab information
             
-            Return the extracted text in a clear, readable format.
+            Format the output with clean markdown tables and structured headings.
             """
             
-            # Use Gemini Vision to extract text
-            response = self.model.generate_content([prompt, {"mime_type": "image/png", "data": image_data}])
-            
-            return response.text
+            # Map common mimes
+            clean_mime = mime_type if mime_type in ["image/jpeg", "image/png", "image/webp"] else "image/png"
+            response = self.model.generate_content([prompt, {"mime_type": clean_mime, "data": image_data}], request_options={"timeout": 15.0})
+            return response.text if response and response.text else "No text could be extracted from the image."
             
         except Exception as e:
-            # Fallback: return basic image info
-            return f"Image processing completed but text extraction failed: {str(e)}"
-    
+            return f"Image text extraction warning: {str(e)}"
+
     def _extract_text_from_pdf(self, pdf_data: bytes) -> str:
         """
         Extract text from PDF using PyPDF2
-        
-        Args:
-            pdf_data: PDF file bytes
-            
-        Returns:
-            Extracted text content
         """
         try:
-            # Create PDF reader object
             pdf_reader = PyPDF2.PdfReader(io.BytesIO(pdf_data))
-            
-            # Extract text from all pages
             text_content = ""
             for page_num in range(len(pdf_reader.pages)):
                 page = pdf_reader.pages[page_num]
-                text_content += page.extract_text() + "\n"
+                page_text = page.extract_text() or ""
+                if page_text:
+                    text_content += f"\n--- Page {page_num + 1} ---\n" + page_text
             
-            # Clean up the extracted text
-            text_content = self._clean_extracted_text(text_content)
-            
-            return text_content
-            
+            return self._clean_extracted_text(text_content)
         except Exception as e:
-            raise Exception(f"PDF text extraction failed: {str(e)}")
-    
-    def _clean_extracted_text(self, text: str) -> str:
+            print(f"PyPDF2 extraction error: {e}")
+            return ""
+
+    async def _extract_from_scanned_pdf(self, pdf_data: bytes) -> str:
         """
-        Clean and format extracted text
-        
-        Args:
-            text: Raw extracted text
-            
-        Returns:
-            Cleaned text content
+        Extract images from scanned PDF pages and process via Gemini Vision
         """
-        # Remove excessive whitespace
-        text = ' '.join(text.split())
-        
-        # Remove common PDF artifacts
-        text = text.replace('\x00', '')  # Remove null bytes
-        text = text.replace('\n\n\n', '\n\n')  # Reduce multiple newlines
-        
-        # Ensure text is not too long for AI processing
-        if len(text) > 8000:
-            text = text[:8000] + "... [Content truncated for processing]"
-        
-        return text
-    
-    def validate_file_size(self, file: UploadFile, max_size_mb: int = 10) -> bool:
-        """
-        Validate file size
-        
-        Args:
-            file: Uploaded file
-            max_size_mb: Maximum file size in MB
-            
-        Returns:
-            True if file size is acceptable
-        """
-        # Read file size (this will be done in processing anyway)
-        file_size = 0
         try:
-            content = file.file.read()
-            file_size = len(content)
-            # Reset file pointer
-            file.file.seek(0)
-        except:
-            pass
-        
-        max_size_bytes = max_size_mb * 1024 * 1024
-        return file_size <= max_size_bytes 
+            pdf_reader = PyPDF2.PdfReader(io.BytesIO(pdf_data))
+            extracted_pages_text = []
+
+            for page_index, page in enumerate(pdf_reader.pages):
+                if hasattr(page, 'images') and page.images:
+                    for img_index, img_file in enumerate(page.images):
+                        try:
+                            img_bytes = img_file.data
+                            pil_img = Image.open(io.BytesIO(img_bytes))
+                            page_text = await self._extract_text_from_image(pil_img, img_bytes, "image/png")
+                            extracted_pages_text.append(f"\n--- Scanned Page {page_index + 1} Image {img_index + 1} ---\n{page_text}")
+                        except Exception as img_err:
+                            print(f"Error reading embedded image: {img_err}")
+
+            return "\n".join(extracted_pages_text)
+        except Exception as e:
+            print(f"Scanned PDF extraction failed: {e}")
+            return ""
+
+    def _clean_extracted_text(self, text: str) -> str:
+        """Clean and normalize extracted text"""
+        text = text.replace('\x00', '')
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        cleaned = "\n".join(lines)
+        if len(cleaned) > 15000:
+            cleaned = cleaned[:15000] + "\n... [Content truncated for processing]"
+        return cleaned

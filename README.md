@@ -4,12 +4,14 @@ A comprehensive medical report analysis system that uses AI to analyze medical r
 
 ## Features
 
-- **Image Analysis**: Upload medical report images for analysis
-- **PDF Processing**: Support for PDF medical reports
-- **AI-Powered Analysis**: Uses Google Gemini 2.0 Flash for intelligent analysis
-- **Comprehensive Reports**: Provides summaries, key findings, and lifestyle recommendations
-- **Modern React Frontend**: Beautiful, responsive UI with real-time analysis
-- **Real-time API Integration**: Connected frontend and backend with proper error handling
+- **Image Analysis**: Upload medical report images (JPG, PNG, WEBP, BMP) for automated OCR and analysis
+- **Hybrid PDF Processing**: Supports both digital text PDFs and scanned image-based PDF reports
+- **Structured Biomarker Extraction**: Extracts quantified biomarkers with reference intervals and clinical flags (Normal, High, Low, Critical)
+- **Dual Audience View**: Switch between **Patient Mode** (layperson summary) and **Doctor Mode** (clinical impression & differentials)
+- **Interactive AI Chat**: Ask follow-up questions directly grounded in your report findings
+- **Doctor Preparation**: Generates specific, insightful questions to ask your physician during your next visit
+- **Accessibility & Utility**: Built-in Text-to-Speech narration and 1-click printable summary
+- **Docker Support**: Quick deployment with Docker and Docker Compose
 
 ## Architecture
 
@@ -63,9 +65,20 @@ The web interface will be available at `http://localhost:3000`
 
 ## API Endpoints
 
-- `POST /analyze/image` - Analyze medical report images
-- `POST /analyze/pdf` - Analyze PDF medical reports
 - `GET /health` - Health check endpoint
+- `POST /analyze/image` - Analyze medical report images & extract biomarkers
+- `POST /analyze/pdf` - Analyze PDF medical reports (digital or scanned)
+- `POST /chat` - Interactive conversational follow-up on report context
+
+## Running with Docker (Alternative)
+
+To run the entire full-stack application with Docker:
+
+```bash
+docker compose up --build
+```
+- Frontend: `http://localhost:3000`
+- Backend API Docs: `http://localhost:8000/docs`
 
 ## Project Structure
 

@@ -44,7 +44,8 @@ def start_frontend():
     try:
         # Change to frontend directory and start npm dev
         os.chdir(frontend_dir)
-        subprocess.run(["npm", "run", "dev"], check=True)
+        npm_cmd = "npm.cmd" if sys.platform == "win32" else "npm"
+        subprocess.run([npm_cmd, "run", "dev"], check=True)
     except KeyboardInterrupt:
         print("\n🛑 Frontend server stopped")
     except FileNotFoundError:
