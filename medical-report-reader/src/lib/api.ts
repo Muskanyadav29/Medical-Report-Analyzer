@@ -128,8 +128,8 @@ export const api = {
 
       return response.json();
     } catch (error) {
-      console.warn('API call failed, using mock data:', error);
-      return getMockAnalysis('image');
+      if (error instanceof ApiError) throw error;
+      throw new ApiError(0, (error as Error).message || 'Failed to analyze image');
     }
   },
 
@@ -150,8 +150,8 @@ export const api = {
 
       return response.json();
     } catch (error) {
-      console.warn('API call failed, using mock data:', error);
-      return getMockAnalysis('pdf');
+      if (error instanceof ApiError) throw error;
+      throw new ApiError(0, (error as Error).message || 'Failed to analyze PDF');
     }
   },
 
@@ -178,11 +178,8 @@ export const api = {
 
       return response.json();
     } catch (error) {
-      console.warn('Chat API failed, using fallback:', error);
-      return {
-        answer: `Regarding "${question}": Based on standard medical guidelines, your parameters should be evaluated in context with your clinical history. We recommend reviewing this specific concern directly with your treating physician.`,
-        disclaimer: 'This information is for educational purposes only. Always consult a licensed healthcare professional for medical advice or treatment.'
-      };
+      if (error instanceof ApiError) throw error;
+      throw new ApiError(0, (error as Error).message || 'Failed to answer question');
     }
   },
 

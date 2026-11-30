@@ -27,9 +27,10 @@ const Index = () => {
         setAnalysis(result);
         toast.success("Analysis completed successfully!");
       }
-    } catch (error) {
+    } catch (error: any) {
       console.error("Analysis failed:", error);
       setAnalysis(null);
+      toast.error(error?.message || "Report analysis failed. Please ensure a valid Gemini API key is configured.");
     }
   };
 

@@ -67,10 +67,12 @@ async def analyze_image(file: UploadFile = File(...)):
     
     except HTTPException:
         raise
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
     except Exception as e:
         print(f"Error in analyze_image: {str(e)}")
         print(f"Traceback: {traceback.format_exc()}")
-        raise HTTPException(status_code=500, detail=f"Image analysis failed: {str(e)}")
+        raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/analyze/pdf", response_model=AnalysisResponse)
 async def analyze_pdf(file: UploadFile = File(...)):
@@ -96,10 +98,12 @@ async def analyze_pdf(file: UploadFile = File(...)):
     
     except HTTPException:
         raise
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
     except Exception as e:
         print(f"Error in analyze_pdf: {str(e)}")
         print(f"Traceback: {traceback.format_exc()}")
-        raise HTTPException(status_code=500, detail=f"PDF analysis failed: {str(e)}")
+        raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/chat", response_model=ChatResponse)
 async def chat_with_report(req: ChatRequest):
@@ -118,9 +122,11 @@ async def chat_with_report(req: ChatRequest):
         return ChatResponse(answer=answer)
     except HTTPException:
         raise
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
     except Exception as e:
         print(f"Error in chat_with_report: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Chat processing failed: {str(e)}")
+        raise HTTPException(status_code=500, detail=str(e))
 
 @app.get("/")
 async def root():

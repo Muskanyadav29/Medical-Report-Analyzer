@@ -4,18 +4,26 @@ import PyPDF2
 from fastapi import UploadFile
 import google.generativeai as genai
 from typing import Optional, List
-from backend.utils.config import get_settings
+from backend.utils.config import get_settings, is_valid_gemini_key
 
 class FileProcessor:
     """Service for processing medical report files (images and PDFs)"""
-    
-    def __init__(self):
+
+    def _get_vision_model(self):
         settings = get_settings()
-        if settings.google_api_key:
-            genai.configure(api_key=settings.google_api_key)
-            self.model = genai.GenerativeModel('gemini-2.0-flash-exp')
-        else:
-            self.model = None
+        api_key = settings.google_api_key
+        if not is_valid_gemini_key(api_key):
+            raise ValueError(
+                "GOOGLE_API_KEY is not configured or is invalid. "
+                "Please add a valid Google Gemini API key to the .env file to extract text from report images."
+            )
+        genai.configure(api_key=api_key)
+        for model_candidate in ['gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-flash-latest']:
+            try:
+                return genai.GenerativeModel(model_candidate)
+            except Exception:
+                continue
+        return genai.GenerativeModel('gemini-3.5-flash-lite')
 
     async def process_image(self, file: UploadFile) -> str:
         """
@@ -30,7 +38,6 @@ class FileProcessor:
             try:
                 image = Image.open(io.BytesIO(image_data))
                 image.verify()
-                # Reopen since verify closes/invalidates the stream
                 image = Image.open(io.BytesIO(image_data))
             except Exception as img_err:
                 raise ValueError(f"Invalid image format: {str(img_err)}")
@@ -55,7 +62,7 @@ class FileProcessor:
             # Step 1: Digital text extraction via PyPDF2
             text_content = self._extract_text_from_pdf(pdf_data)
 
-            # Step 2: Fallback for scanned/image-based PDFs if text is sparse
+            # Step 2: Fallback for scanned/image-based PDFs if selectable text is sparse
             if len(text_content.strip()) < 50:
                 scanned_text = await self._extract_from_scanned_pdf(pdf_data)
                 if scanned_text.strip():
@@ -73,28 +80,25 @@ class FileProcessor:
         """
         Extract text from image using Gemini Vision
         """
-        if not self.model:
-            return "OCR extraction preview: Google Gemini API key not configured."
+        model = self._get_vision_model()
 
         try:
             prompt = """
-            You are a medical OCR specialist. Please extract all the text and tabular data from this medical report image.
-            Preserve:
-            1. Patient details (Age, Gender, ID - redact direct names if possible)
-            2. Laboratory test names, measured values, units, reference ranges, and flags (High/Low/Abnormal)
-            3. Diagnostic impressions, conclusions, and physician remarks
-            4. Dates, specimen types, and lab information
-            
-            Format the output with clean markdown tables and structured headings.
+            You are a medical OCR specialist. Extract all visible text, laboratory parameters, 
+            test names, observed values, reference ranges, patient age/gender, and physician conclusions from this medical report.
+            Preserve exact numbers, units, and clinical flags (High/Low/Positive/Negative).
+            Format the output with clean markdown headings and tables.
             """
             
-            # Map common mimes
             clean_mime = mime_type if mime_type in ["image/jpeg", "image/png", "image/webp"] else "image/png"
-            response = self.model.generate_content([prompt, {"mime_type": clean_mime, "data": image_data}], request_options={"timeout": 15.0})
+            response = model.generate_content([prompt, {"mime_type": clean_mime, "data": image_data}], request_options={"timeout": 30.0})
             return response.text if response and response.text else "No text could be extracted from the image."
             
         except Exception as e:
-            return f"Image text extraction warning: {str(e)}"
+            err_str = str(e)
+            if "API_KEY_INVALID" in err_str or "API key not valid" in err_str:
+                raise ValueError("Invalid Google Gemini API key. Please check your GOOGLE_API_KEY in .env.")
+            raise RuntimeError(f"OCR Vision extraction failed: {err_str}")
 
     def _extract_text_from_pdf(self, pdf_data: bytes) -> str:
         """
