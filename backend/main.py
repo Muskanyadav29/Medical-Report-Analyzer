@@ -36,6 +36,7 @@ ai_service = AIService()
 file_processor = FileProcessor()
 
 @app.get("/health", response_model=HealthResponse)
+@app.get("/api/health", response_model=HealthResponse)
 async def health_check():
     """Health check endpoint"""
     return HealthResponse(
@@ -44,6 +45,7 @@ async def health_check():
     )
 
 @app.post("/analyze/image", response_model=AnalysisResponse)
+@app.post("/api/analyze/image", response_model=AnalysisResponse)
 async def analyze_image(file: UploadFile = File(...)):
     """
     Analyze a medical report image, extract text & biomarkers, and generate comprehensive insights.
@@ -75,6 +77,7 @@ async def analyze_image(file: UploadFile = File(...)):
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/analyze/pdf", response_model=AnalysisResponse)
+@app.post("/api/analyze/pdf", response_model=AnalysisResponse)
 async def analyze_pdf(file: UploadFile = File(...)):
     """
     Analyze a PDF medical report (digital or scanned) and provide structured clinical insights.
@@ -106,6 +109,7 @@ async def analyze_pdf(file: UploadFile = File(...)):
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/chat", response_model=ChatResponse)
+@app.post("/api/chat", response_model=ChatResponse)
 async def chat_with_report(req: ChatRequest):
     """
     Ask interactive follow-up questions grounded specifically in the analyzed medical report.
